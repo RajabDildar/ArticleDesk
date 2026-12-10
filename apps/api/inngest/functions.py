@@ -106,6 +106,7 @@ def execute_resume_run(
             parsed_response = IntentHumanResponse.model_validate(human_response)
         except Exception as exc:
             logger.exception(f"Invalid human response payload for run {run_id}")
+            _handle_run_failure(run_id, exc)
             return {
                 "status": "error",
                 "error": "invalid_human_response",
@@ -262,12 +263,12 @@ def _handle_run_failure(run_id: str, exc: Exception) -> None:
     concurrency=[inngest.Concurrency(limit=1)],
     retries=0,
 )
-def start_run_fn(ctx: inngest.ContextSync, step: inngest.StepSync) -> dict[str, Any]:
+def start_run_fn(ctx: inngest.ContextSync) -> dict[str, Any]:
     """Inngest function triggered on ArticleDesk/run.start to execute graph."""
     run_id = ctx.event.data.get("run_id")
     if not run_id:
         return {"status": "skipped", "reason": "missing_run_id"}
-    return step.run("execute-graph", lambda: execute_start_run(run_id))
+    return ctx.step.run("execute-graph", lambda: execute_start_run(run_id))
 
 
 @inngest_client.create_function(
@@ -277,13 +278,15 @@ def start_run_fn(ctx: inngest.ContextSync, step: inngest.StepSync) -> dict[str, 
     concurrency=[inngest.Concurrency(limit=1)],
     retries=0,
 )
-def resume_run_fn(ctx: inngest.ContextSync, step: inngest.StepSync) -> dict[str, Any]:
+def resume_run_fn(ctx: inngest.ContextSync) -> dict[str, Any]:
     """Inngest function triggered on ArticleDesk/run.resume to resume graph."""
     run_id = ctx.event.data.get("run_id")
     if not run_id:
         return {"status": "skipped", "reason": "missing_run_id"}
     human_response = ctx.event.data.get("human_response")
-    return step.run("resume-graph", lambda: execute_resume_run(run_id, human_response))
+    return ctx.step.run(
+        "resume-graph", lambda: execute_resume_run(run_id, human_response)
+    )
 
 
 @inngest_client.create_function(
@@ -292,11 +295,9 @@ def resume_run_fn(ctx: inngest.ContextSync, step: inngest.StepSync) -> dict[str,
     trigger=inngest.TriggerCron(cron="0 * * * *"),
     retries=1,
 )
-def cleanup_expired_runs_fn(
-    ctx: inngest.ContextSync, step: inngest.StepSync
-) -> dict[str, Any]:
+def cleanup_expired_runs_fn(ctx: inngest.ContextSync) -> dict[str, Any]:
     """Inngest cron function running hourly UTC to clean up expired anonymous runs and rate limit buckets."""
-    purged_count = step.run("purge-expired", lambda: cleanup_expired_runs())
+    purged_count = ctx.step.run("purge-expired", lambda: cleanup_expired_runs())
     return {"status": "ok", "purged_count": purged_count}
 
 

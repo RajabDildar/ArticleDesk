@@ -80,6 +80,9 @@ def test_vague_input_triggers_clarification_interrupt():
     assert interrupt_val["question"] == "What aspect of AI would you like to cover?"
     assert len(interrupt_val["options"]) == 3
     assert interrupt_val["allow_custom_input"] is True
+    # GraphInterrupt must not be logged as a node_failed diagnostics error
+    assert diagnostics.failure is None
+    assert not any(ev.get("event") == "node_failed" for ev in diagnostics.events)
 
 
 def test_resume_with_selected_option_finalizes_topic():

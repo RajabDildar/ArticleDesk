@@ -123,10 +123,12 @@ def test_cleanup_expired_runs():
         with patch(
             "blog_agent.services.cloudinary_storage.delete_cloudinary_assets"
         ) as mock_del:
-            count = cleanup_expired_runs(retention_hours=48)
+            count = cleanup_expired_runs()
 
             assert count == 1
             assert anon_run.status == RunStatus.EXPIRED.value
             assert anon_run.article_markdown is None
             assert anon_run.article_assets is None
-            mock_del.assert_called_once_with(["ArticleDesk/runs/anon-exp-1/images/img1"])
+            mock_del.assert_called_once_with(
+                ["ArticleDesk/runs/anon-exp-1/images/img1"]
+            )

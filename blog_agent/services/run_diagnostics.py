@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from langgraph.errors import GraphInterrupt
 from langgraph.runtime import get_runtime
 
 from blog_agent.config.settings import (
@@ -13,6 +14,7 @@ from blog_agent.config.settings import (
     RATE_LIMIT_SHORT_WAIT_SECONDS,
 )
 from blog_agent.services.rate_limits import (
+    RateLimitError,
     RateLimitInfo,
     RateLimitRetryExhausted,
     extract_rate_limit_info,
@@ -790,6 +792,9 @@ def instrument_node(
         try:
             result = node_function(value)
 
+        except GraphInterrupt:
+            raise
+
         except Exception as exc:
             diagnostics.node_failed(
                 node=node_name,
@@ -798,7 +803,9 @@ def instrument_node(
                 exc=exc,
             )
 
-            if provider == "groq":
+            if provider == "groq" or (
+                RateLimitError is not None and isinstance(exc, RateLimitError)
+            ):
                 rate_limit_info = extract_rate_limit_info(
                     exc,
                 )

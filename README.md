@@ -139,42 +139,52 @@ LangGraph checkpoints state at every super-step boundary along this path, so a f
 ```text
 ArticleDesk/
 ├── apps/
-│   └── api/                       # FastAPI backend application & Inngest executor
-│       ├── __init__.py
-│       ├── main.py                # FastAPI app factory, Inngest serve, and router registration
-│       ├── config.py              # Pydantic BaseSettings (env / .env)
-│       ├── dependencies.py        # FastAPI dependencies: DB, auth, CSRF, anon
-│       ├── queue.py               # Event queue interface delegating to Inngest
-│       ├── auth/
-│       │   ├── google.py          # Google Identity Services ID token verification
-│       │   ├── sessions.py        # Opaque session tokens with SHA-256 DB storage
-│       │   └── csrf.py            # Double-submit-cookie CSRF + Origin validation
-│       ├── db/
-│       │   ├── base.py            # SQLAlchemy DeclarativeBase
-│       │   ├── models.py          # User, Session, Run, RunEvent, RateLimitBucket models
-│       │   ├── session.py         # Pooled engine and get_db generator
-│       │   └── migrations/        # Alembic (application tables only)
-│       ├── inngest/
-│       │   ├── __init__.py
-│       │   ├── client.py          # Inngest client and event emission
-│       │   └── functions.py       # start_run_fn, resume_run_fn, cleanup_expired_runs_fn
-│       ├── maintenance/
-│       │   └── cleanup_expired_runs.py  # Expired run & rate-limit bucket cleanup task
-│       ├── routers/
-│       │   ├── auth.py            # POST /auth/google, POST /auth/logout, GET /auth/me
-│       │   ├── runs.py            # POST /runs, GET /runs, POST /runs/{id}/input, SSE /events, ...
-│       │   ├── articles.py        # GET /articles/{id}, GET /articles/{id}/assets/{filename}
-│       │   └── gallery.py         # GET /gallery, GET /featured
-│       ├── schemas/
-│       │   ├── auth.py            # GoogleAuthRequest, UserResponse
-│       │   └── runs.py            # RunCreateRequest, RunResponse, GalleryItemResponse, …
-│       ├── services/
-│       │   ├── run_service.py     # Run CRUD with strict ownership / invariant enforcement
-│       │   ├── claim_service.py   # Anonymous run transfer on Google login
-│       │   ├── quota_service.py   # Quota accounting & HMAC IP rate limits (PostgreSQL)
-│       │   └── diagnostics_sink.py# PostgreSQL diagnostic event streaming sink
-│       └── workers/
-│           └── jobs.py            # Execution forwarding to Inngest functions
+│   ├── api/                       # FastAPI backend application & Inngest executor
+│   │   ├── __init__.py
+│   │   ├── main.py                # FastAPI app factory, Inngest serve, and router registration
+│   │   ├── config.py              # Pydantic BaseSettings (env / .env)
+│   │   ├── dependencies.py        # FastAPI dependencies: DB, auth, CSRF, anon
+│   │   ├── auth/
+│   │   │   ├── google.py          # Google Identity Services ID token verification
+│   │   │   ├── sessions.py        # Opaque session tokens with SHA-256 DB storage
+│   │   │   └── csrf.py            # Double-submit-cookie CSRF + Origin validation
+│   │   ├── db/
+│   │   │   ├── base.py            # SQLAlchemy DeclarativeBase
+│   │   │   ├── models.py          # User, Session, Run, RunEvent, RateLimitBucket models
+│   │   │   ├── session.py         # Pooled engine and get_db generator
+│   │   │   └── migrations/        # Alembic (application tables only)
+│   │   ├── inngest/
+│   │   │   ├── __init__.py
+│   │   │   ├── client.py          # Inngest client and event emission
+│   │   │   └── functions.py       # start_run_fn, resume_run_fn, cleanup_expired_runs_fn
+│   │   ├── maintenance/
+│   │   │   └── cleanup_expired_runs.py  # Expired run & rate-limit bucket cleanup task
+│   │   ├── routers/
+│   │   │   ├── auth.py            # POST /auth/google, POST /auth/logout, GET /auth/me
+│   │   │   ├── runs.py            # POST /runs, GET /runs, POST /runs/{id}/input, SSE /events, ...
+│   │   │   ├── articles.py        # GET /articles/{id}, GET /articles/{id}/assets/{filename}
+│   │   │   └── gallery.py         # GET /gallery, GET /featured
+│   │   ├── schemas/
+│   │   │   ├── auth.py            # GoogleAuthRequest, UserResponse
+│   │   │   └── runs.py            # RunCreateRequest, RunResponse, GalleryItemResponse, …
+│   │   └── services/
+│   │       ├── article_repository.py    # PostgreSQL article persistence
+│   │       ├── claim_service.py         # Anonymous run transfer on Google login
+│   │       ├── diagnostics_sink.py      # PostgreSQL diagnostic event streaming sink
+│   │       ├── quota_service.py         # Quota accounting & HMAC IP rate limits (PostgreSQL)
+│   │       └── run_service.py           # Run CRUD with strict ownership / invariant enforcement
+│   └── web/                       # Phase 6: React + Vite + TypeScript web application
+│       ├── e2e/                   # Playwright E2E and responsive tests
+│       ├── src/
+│       │   ├── components/        # Layout, Navbar, Footer, MarkdownArticle, ProgressTimeline, UI primitives
+│       │   ├── context/           # AuthContext (Google Identity Services + session state)
+│       │   ├── lib/               # API/CSRF client, static topic pool, SSE stage mapper
+│       │   └── pages/             # Home, Run, Article, Gallery, My Generations, 404
+│       ├── .env.example           # Frontend environment template (VITE_API_BASE_URL, VITE_GOOGLE_CLIENT_ID)
+│       ├── package.json
+│       ├── playwright.config.ts
+│       ├── vite.config.ts
+│       └── vitest.config.ts
 ├── blog_agent/
 │   ├── __init__.py                # public API: run(), resume()
 │   ├── config/
@@ -228,7 +238,10 @@ ArticleDesk/
 | HTTP backend                                    | FastAPI                                                 |
 | Application database                            | PostgreSQL + SQLAlchemy 2.0 + Alembic                   |
 | Authentication                                  | Google Identity Services                                |
-| Package management                              | uv                                                      |
+| Frontend                                        | React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui |
+| Frontend Markdown                               | react-markdown + remark-gfm + rehype-sanitize           |
+| Frontend testing                                | Vitest + React Testing Library + Playwright             |
+| Package management                              | uv (Python) / npm (Frontend)                            |
 | Testing                                         | pytest                                                  |
 
 ## Models and providers
@@ -615,7 +628,40 @@ The tests cover the main reliability boundaries, including:
 - Gallery and featured article querying with stable pagination and admin featuring rules
 - Anonymous expired run artifact cleanup (PostgreSQL Markdown/assets clearing and Cloudinary asset deletion)
 
-**506 tests pass** across 62 test modules as of Phase 5.
+**516 tests pass** across Python/API test modules, plus **15 Vitest unit/integration tests** and **4 Playwright E2E tests** in `apps/web/` as of Phase 6.
+
+## Frontend (`apps/web/`)
+
+The React/Vite/TypeScript application provides the editorial publishing experience without chat transcripts or post-finalization prompt boxes.
+
+### Routes
+
+- `/` — Homepage with single topic composer, 4 randomly chosen curated topic chips, Featured articles, and Latest public articles
+- `/gallery` — Paginated public gallery (newest first)
+- `/runs/:runId` — Run state machine & live SSE progress timeline (single clarification card, Proceed/Cancel-only confirmation, paused/failed retry, blocked alternatives)
+- `/articles/:articleId` — Sanitized technical article reader (`react-markdown`, `remark-gfm`, `rehype-sanitize`) with owner-only Publish/Unpublish and anonymous Google sign-in claim flow
+- `/my-generations` — Auth-guarded user run history
+- `*` — Custom 404 Not Found page
+
+### Local frontend setup and tests
+
+```bash
+cd apps/web
+cp .env.example .env.local   # Configure VITE_API_BASE_URL and VITE_GOOGLE_CLIENT_ID
+npm install
+npm run dev                  # Starts Vite dev server at http://localhost:5173
+```
+
+Frontend verification commands:
+
+```bash
+cd apps/web
+npm run typecheck
+npm run lint
+npm test                     # Vitest + React Testing Library
+npm run build
+npm run test:e2e             # Playwright Chromium E2E & responsive checks
+```
 
 ## Development principles
 

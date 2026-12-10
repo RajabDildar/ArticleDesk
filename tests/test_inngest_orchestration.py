@@ -465,3 +465,72 @@ def test_error_envelope_shape():
     body_422 = res_422.json()
     assert "error" in body_422
     assert body_422["error"]["code"] == "validation_error"
+
+
+def test_inngest_handlers_accept_single_context_sync_argument():
+    """Inngest Python SDK invokes handlers with a single ContextSync argument containing .step."""
+    import inspect
+
+    from apps.api.inngest.functions import (
+        cleanup_expired_runs_fn,
+        resume_run_fn,
+        start_run_fn,
+    )
+
+    for fn in (start_run_fn, resume_run_fn, cleanup_expired_runs_fn):
+        sig = inspect.signature(fn._handler)
+        assert len(sig.parameters) == 1
+
+    mock_step = MagicMock()
+    mock_step.run.side_effect = lambda _step_id, cb: cb()
+
+    ctx_start = MagicMock()
+    ctx_start.event.data = {"run_id": "run-ctx-1"}
+    ctx_start.step = mock_step
+    with patch(
+        "apps.api.inngest.functions.execute_start_run",
+        return_value={"status": "completed", "run_id": "run-ctx-1"},
+    ) as mock_exec_start:
+        res_start = start_run_fn._handler(ctx_start)
+    assert res_start == {"status": "completed", "run_id": "run-ctx-1"}
+    mock_exec_start.assert_called_once_with("run-ctx-1")
+
+    ctx_resume = MagicMock()
+    ctx_resume.event.data = {
+        "run_id": "run-ctx-2",
+        "human_response": {"action": "proceed", "value": None},
+    }
+    ctx_resume.step = mock_step
+    with patch(
+        "apps.api.inngest.functions.execute_resume_run",
+        return_value={"status": "completed", "run_id": "run-ctx-2"},
+    ) as mock_exec_resume:
+        res_resume = resume_run_fn._handler(ctx_resume)
+    assert res_resume == {"status": "completed", "run_id": "run-ctx-2"}
+    mock_exec_resume.assert_called_once_with(
+        "run-ctx-2", {"action": "proceed", "value": None}
+    )
+
+    ctx_cleanup = MagicMock()
+    ctx_cleanup.step = mock_step
+    with patch(
+        "apps.api.inngest.functions.cleanup_expired_runs", return_value=3
+    ) as mock_cleanup:
+        res_cleanup = cleanup_expired_runs_fn._handler(ctx_cleanup)
+    assert res_cleanup == {"status": "ok", "purged_count": 3}
+    mock_cleanup.assert_called_once_with()
+
+
+def test_intent_human_response_coerces_none_value_for_cancel_and_proceed():
+    from blog_agent.schemas.models import IntentHumanResponse
+
+    cancel_resp = IntentHumanResponse.model_validate(
+        {"action": "cancel", "value": None}
+    )
+    proceed_resp = IntentHumanResponse.model_validate(
+        {"action": "proceed", "value": None}
+    )
+    assert cancel_resp.action == "cancel"
+    assert cancel_resp.value == ""
+    assert proceed_resp.action == "proceed"
+    assert proceed_resp.value == ""

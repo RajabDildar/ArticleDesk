@@ -157,3 +157,59 @@ def test_get_article_asset_public(monkeypatch):
     res = client.get("/articles/art-public-2/assets/arch.png", follow_redirects=False)
     assert res.status_code == 307
     assert "https://res.cloudinary.com/signed/" in res.headers["location"]
+
+
+def test_get_article_ownership_and_signin_flags():
+    with TestingSessionLocal() as db:
+        owner = User(google_sub="sub-owner-flags", email="flags@example.com")
+        db.add(owner)
+        db.commit()
+
+        _, raw_token = create_session(db, user_id=owner.id)
+
+        signed_public = Run(
+            id="art-signed-pub",
+            user_id=owner.id,
+            original_input="Signed public",
+            topic="Signed Public Topic",
+            status=RunStatus.COMPLETED.value,
+            visibility=RunVisibility.PUBLIC.value,
+            article_title="Signed Public",
+            article_markdown="# Signed Public\n\nBody.",
+            completed_at=datetime.now(UTC),
+        )
+        anon_private = Run(
+            id="art-anon-priv",
+            user_id=None,
+            anonymous_session_id="anon-flags-1",
+            original_input="Anon private",
+            topic="Anon Private Topic",
+            status=RunStatus.COMPLETED.value,
+            visibility=RunVisibility.PRIVATE.value,
+            article_title="Anon Private",
+            article_markdown="# Anon Private\n\nBody.",
+            completed_at=datetime.now(UTC),
+        )
+        db.add_all([signed_public, anon_private])
+        db.commit()
+
+    # Non-owner viewing public article sees is_owner=False, owner_requires_signin=False
+    pub_res = client.get("/articles/art-signed-pub")
+    assert pub_res.status_code == 200
+    assert pub_res.json()["is_owner"] is False
+    assert pub_res.json()["owner_requires_signin"] is False
+
+    # Signed-in owner sees is_owner=True, owner_requires_signin=False
+    client.cookies.set(settings.SESSION_COOKIE_NAME, raw_token)
+    owner_res = client.get("/articles/art-signed-pub")
+    assert owner_res.status_code == 200
+    assert owner_res.json()["is_owner"] is True
+    assert owner_res.json()["owner_requires_signin"] is False
+
+    # Anonymous owner sees is_owner=True, owner_requires_signin=True
+    client.cookies.clear()
+    client.cookies.set(settings.ANONYMOUS_COOKIE_NAME, "anon-flags-1")
+    anon_res = client.get("/articles/art-anon-priv")
+    assert anon_res.status_code == 200
+    assert anon_res.json()["is_owner"] is True
+    assert anon_res.json()["owner_requires_signin"] is True

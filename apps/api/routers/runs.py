@@ -51,8 +51,33 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 settings = get_settings()
 
 
+DEFAULT_SAFE_ALTERNATIVES: tuple[str, ...] = (
+    "Defensive API Security and Rate Limiting Patterns",
+    "Threat Modeling Cloud Authentication Flows",
+    "Zero-Trust Architecture for Modern Microservices",
+)
+
+
+def _is_run_resumable(run: Run) -> bool:
+    """Returns True when the backend permits manual retry/resume for this run."""
+    if run.status == RunStatus.PAUSED.value:
+        return True
+    if run.status == RunStatus.FAILED.value:
+        return run.error_code not in ("send_failure", "quota_exceeded")
+    return False
+
+
+def _safe_alternatives_for_run(run: Run) -> list[str] | None:
+    """Returns safe technical topic alternatives when a run was blocked by policy."""
+    if run.status == RunStatus.BLOCKED.value:
+        return list(DEFAULT_SAFE_ALTERNATIVES)
+    return None
+
+
 def _format_run_response(run: Run) -> RunResponse:
     res = RunResponse.model_validate(run)
+    res.can_resume = _is_run_resumable(run)
+    res.safe_alternatives = _safe_alternatives_for_run(run)
     res.run_url = f"/runs/{run.id}"
     return res
 
@@ -65,6 +90,7 @@ def _format_public_run_response(run: Run) -> PublicRunResponse:
 
 def _format_list_item(run: Run) -> RunListItemResponse:
     item = RunListItemResponse.model_validate(run)
+    item.can_resume = _is_run_resumable(run)
     item.run_url = f"/runs/{run.id}"
     return item
 
@@ -419,7 +445,7 @@ def submit_human_input(
             )
 
     # Atomically clear pending_interaction and update status
-    human_response_payload = {"action": payload.action, "value": payload.value}
+    human_response_payload = {"action": payload.action, "value": payload.value or ""}
     run.status = RunStatus.QUEUED.value
     run.pending_interaction = None
     db.commit()

@@ -1,3 +1,4 @@
+import atexit
 import time
 from uuid import uuid4
 
@@ -722,6 +723,7 @@ def build_graph(
 
 
 _checkpointer_handle: CheckpointerHandle = create_checkpointer()
+atexit.register(_checkpointer_handle.close)
 
 app = build_graph(
     _checkpointer_handle.saver,
@@ -767,7 +769,12 @@ def run(
     if run_id is None:
         run_id = generate_run_id()
 
-    if _thread_exists(run_id):
+    thread_exists = (
+        active_handle.saver.get_tuple(_thread_config(run_id)) is not None
+        if checkpointer_handle is not None
+        else _thread_exists(run_id)
+    )
+    if thread_exists:
         raise ValueError(
             f"Run ID already exists: {run_id}. "
             "Use resume(run_id) to continue an existing run."

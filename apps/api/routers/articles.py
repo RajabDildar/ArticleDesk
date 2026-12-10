@@ -10,6 +10,7 @@ from apps.api.db.models import Run, RunStatus, RunVisibility, User
 from apps.api.dependencies import get_current_user_optional, get_db
 from apps.api.schemas.errors import error_response
 from apps.api.schemas.runs import ArticleResponse
+from apps.api.services.run_service import authorize_run_access
 from blog_agent.services.cloudinary_storage import (
     generate_signed_image_url,
     is_cloudinary_configured,
@@ -20,9 +21,11 @@ router = APIRouter(prefix="/articles", tags=["articles"])
 settings = get_settings()
 
 
-def _format_article_response(run: Run) -> ArticleResponse:
+def _format_article_response(run: Run, *, is_owner: bool = False) -> ArticleResponse:
     res = ArticleResponse.model_validate(run)
     res.article_url = f"/articles/{run.id}"
+    res.is_owner = is_owner
+    res.owner_requires_signin = bool(is_owner and run.user_id is None)
     return res
 
 
@@ -51,20 +54,15 @@ def get_article_by_id(
             run_id=run_id,
         )
 
-    # Public completed articles are accessible to anyone
+    access = authorize_run_access(
+        run,
+        user_id=user_id,
+        anonymous_session_id=anon_id,
+    )
     if run.visibility == RunVisibility.PUBLIC.value:
-        return _format_article_response(run)
+        return _format_article_response(run, is_owner=(access == "owner"))
 
-    # Private completed article owner check
-    is_owner = False
-    if (
-        user_id
-        and run.user_id == user_id
-        or (anon_id and not run.user_id and run.anonymous_session_id == anon_id)
-    ):
-        is_owner = True
-
-    if not is_owner:
+    if access != "owner":
         # Hide existence of private article from unauthorized callers
         raise error_response(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -73,7 +71,7 @@ def get_article_by_id(
             run_id=run_id,
         )
 
-    return _format_article_response(run)
+    return _format_article_response(run, is_owner=True)
 
 
 @router.get("/{run_id}/assets/{filename}")

@@ -83,6 +83,8 @@ class ArticleResponse(BaseModel):
     featured: bool
     article_assets: Any | None = None
     article_url: str | None = None
+    is_owner: bool = False
+    owner_requires_signin: bool = False
 
 
 class RunListItemResponse(BaseModel):
@@ -98,6 +100,8 @@ class RunListItemResponse(BaseModel):
     featured: bool
     created_at: datetime
     completed_at: datetime | None = None
+    resume_after: datetime | None = None
+    can_resume: bool = False
     article_title: str | None = None
     run_url: str | None = None
 

@@ -5,6 +5,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 
 from blog_agent.config.settings import (
+    GEMINI_FALLBACK_MODEL,
     GROQ_INTENT_MODEL,
     INTENT_GEMINI_MODEL,
     rate_limiter,
@@ -14,7 +15,7 @@ from blog_agent.prompts.intent_gateway import (
     PROPOSED_TOPIC_SYSTEM_PROMPT,
 )
 from blog_agent.schemas.models import IntentAnalysis, ProposedTopicAnalysis
-from blog_agent.services.llm import InstrumentedRunnable
+from blog_agent.services.llm import InstrumentedRunnable, _is_gemini_fallback_error
 from blog_agent.services.run_diagnostics import get_current_diagnostics
 
 logger = logging.getLogger(__name__)
@@ -25,12 +26,29 @@ class IntentAnalysisUnavailable(RuntimeError):
 
 
 def get_gemini_intent_llm() -> InstrumentedRunnable:
+    fallbacks: list[tuple[str, object]] = []
+    if GEMINI_FALLBACK_MODEL and GEMINI_FALLBACK_MODEL != INTENT_GEMINI_MODEL:
+        fallbacks.append(
+            (
+                "gemini",
+                ChatGoogleGenerativeAI(
+                    model=GEMINI_FALLBACK_MODEL,
+                    max_retries=0,
+                    request_timeout=25.0,
+                    client_args={"timeout": 25.0},
+                ),
+            )
+        )
     return InstrumentedRunnable(
         ChatGoogleGenerativeAI(
             model=INTENT_GEMINI_MODEL,
             max_retries=0,
+            request_timeout=25.0,
+            client_args={"timeout": 25.0},
         ),
         "gemini",
+        fallbacks=fallbacks,
+        fallback_on=_is_gemini_fallback_error,
     )
 
 
@@ -41,6 +59,7 @@ def get_groq_intent_llm() -> InstrumentedRunnable:
             temperature=0.2,
             rate_limiter=rate_limiter,
             max_retries=0,
+            request_timeout=60.0,
         ),
         "groq",
     )
@@ -101,7 +120,9 @@ def analyze_intent(
     # 2. Attempt Fallback: Groq
     try:
         groq_llm = get_groq_intent_llm()
-        structured_groq = groq_llm.with_structured_output(IntentAnalysis)
+        structured_groq = groq_llm.with_structured_output(
+            IntentAnalysis, method="json_schema"
+        )
         result = structured_groq.invoke(messages)
         if isinstance(result, dict):
             result = IntentAnalysis.model_validate(result)
@@ -153,7 +174,9 @@ def generate_proposed_topic(
     # Try Groq fallback
     try:
         groq_llm = get_groq_intent_llm()
-        structured = groq_llm.with_structured_output(ProposedTopicAnalysis)
+        structured = groq_llm.with_structured_output(
+            ProposedTopicAnalysis, method="json_schema"
+        )
         result = structured.invoke(messages)
         if isinstance(result, dict):
             result = ProposedTopicAnalysis.model_validate(result)

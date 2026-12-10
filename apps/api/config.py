@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     AUTHENTICATED_DAILY_RUN_LIMIT: int = 5
     ANONYMOUS_DAILY_IP_LIMIT: int = 5
     INTENT_REQUESTS_PER_IP_PER_HOUR: int = 20
+    ANONYMOUS_RETENTION_HOURS: int = 48
     # Phase 5: Cloudinary Image Storage
     CLOUDINARY_CLOUD_NAME: str | None = None
     CLOUDINARY_API_KEY: str | None = None

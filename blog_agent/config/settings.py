@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from google.genai import errors as genai_errors
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.types import RetryPolicy
+from tavily import errors as tavily_errors
 
 from blog_agent.services.groq_admission import (
     GroqAdmissionController,
@@ -175,12 +176,13 @@ def is_transient_provider_error(
             in TRANSIENT_HTTP_STATUS_CODES
         )
 
-    # Generic transport failures
+    # Generic transport & search timeouts
     if isinstance(
         exc,
         (
             ConnectionError,
             TimeoutError,
+            tavily_errors.TimeoutError,
             httpx.ConnectError,
             httpx.ReadError,
             httpx.RemoteProtocolError,
@@ -230,7 +232,12 @@ REVISION_MODEL = os.getenv(
 
 GEMINI_MODEL = os.getenv(
     "GEMINI_MODEL",
-    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+)
+
+GEMINI_FALLBACK_MODEL = os.getenv(
+    "GEMINI_FALLBACK_MODEL",
+    "gemini-3.5-flash-lite",
 )
 
 INTENT_GEMINI_MODEL = os.getenv(
@@ -252,7 +259,7 @@ MAX_USER_INPUT_CHARS = int(
 
 EVAL_JUDGE_MODEL = os.getenv(
     "EVAL_JUDGE_MODEL",
-    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
 )
 
 CHECKPOINT_BACKEND = os.getenv(

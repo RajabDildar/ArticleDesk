@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 SourceType = Literal[
     "official_documentation",
@@ -394,6 +394,11 @@ class IntentHumanResponse(BaseModel):
         "cancel",
     ]
     value: str = ""
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def coerce_none_value(cls, v: object) -> object:
+        return "" if v is None else v
 
     @model_validator(mode="after")
     def validate_action(self) -> IntentHumanResponse:

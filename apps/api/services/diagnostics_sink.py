@@ -100,20 +100,26 @@ class PostgresDiagnosticsSink:
 
     def record_event(self, run_id: str, event: dict[str, Any]) -> None:
         raw_event_type = event.get("event", "node_started")
-        mapped_event_type = EVENT_MAPPING.get(raw_event_type, raw_event_type)
+        if raw_event_type == "provider_call":
+            return
+        if raw_event_type == "run_finished" and event.get("status") == "failed":
+            mapped_event_type = "run_failed"
+        else:
+            mapped_event_type = EVENT_MAPPING.get(raw_event_type, raw_event_type)
         if mapped_event_type not in STABLE_EVENT_VOCABULARY:
             # Fall back to node_started or node_succeeded
             mapped_event_type = "node_started"
 
         stage = event.get("node") or event.get("stage")
         message = event.get("message")
-        if not message:
+        if mapped_event_type == "node_failed":
+            # Never stream raw Python exception strings or reprs to browser SSE clients.
+            message = f"Retrying stage: {stage}" if stage else "Retrying current stage"
+        elif not message:
             if mapped_event_type == "node_started" and stage:
                 message = f"Started stage: {stage}"
             elif mapped_event_type == "node_succeeded" and stage:
                 message = f"Finished stage: {stage}"
-            elif mapped_event_type == "node_failed" and stage:
-                message = f"Failed stage: {stage}"
 
         # Clean payload
         payload = sanitize_payload(
@@ -136,6 +142,14 @@ class PostgresDiagnosticsSink:
                     payload=payload if payload else None,
                 )
                 session.add(run_event)
+                if raw_event_type == "topic_finalized":
+                    finalized_topic = event.get("topic")
+                    if isinstance(finalized_topic, str) and finalized_topic.strip():
+                        session.execute(
+                            update(Run)
+                            .where(Run.id == self.run_id, Run.topic.is_(None))
+                            .values(topic=finalized_topic.strip())
+                        )
                 session.commit()
             except Exception:  # noqa: BLE001 - Diagnostics persistence must never fail graph execution.
                 session.rollback()

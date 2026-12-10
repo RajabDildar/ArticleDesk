@@ -441,3 +441,71 @@ def test_error_envelope_shape(client):
         f"Expected 'error' key in gallery response, got: {body_gallery}"
     )
     assert "detail" not in body_gallery
+
+
+def test_run_response_computes_can_resume_and_safe_alternatives(db, client):
+    user = User(
+        google_sub=f"sub-resume-{uuid.uuid4().hex}",
+        email=f"resume_{uuid.uuid4().hex[:6]}@example.com",
+        display_name="Resume User",
+        is_admin=False,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    mock_user = {
+        "iss": "https://accounts.google.com",
+        "sub": user.google_sub,
+        "email": user.email,
+    }
+    user_client = TestClient(app, base_url="http://localhost:8000")
+    with patch("google.oauth2.id_token.verify_oauth2_token", return_value=mock_user):
+        user_client.post("/auth/google", json={"credential": "user.token"})
+
+    paused_run = Run(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        original_input="Paused run topic",
+        status=RunStatus.PAUSED.value,
+        error_code="rate_limit_paused",
+    )
+    resumable_failed = Run(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        original_input="Failed run topic",
+        status=RunStatus.FAILED.value,
+        error_code="generation_failed",
+    )
+    quota_failed = Run(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        original_input="Quota failed topic",
+        status=RunStatus.FAILED.value,
+        error_code="quota_exceeded",
+    )
+    blocked_run = Run(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        original_input="Blocked topic",
+        status=RunStatus.BLOCKED.value,
+        error_code="input_blocked",
+        error_message="Blocked by safety policy.",
+    )
+    db.add_all([paused_run, resumable_failed, quota_failed, blocked_run])
+    db.commit()
+
+    assert user_client.get(f"/runs/{paused_run.id}").json()["can_resume"] is True
+    assert user_client.get(f"/runs/{resumable_failed.id}").json()["can_resume"] is True
+    assert user_client.get(f"/runs/{quota_failed.id}").json()["can_resume"] is False
+
+    blocked_data = user_client.get(f"/runs/{blocked_run.id}").json()
+    assert blocked_data["can_resume"] is False
+    assert isinstance(blocked_data["safe_alternatives"], list)
+    assert len(blocked_data["safe_alternatives"]) >= 2
+
+    list_items = {item["id"]: item for item in user_client.get("/runs").json()}
+    assert list_items[paused_run.id]["can_resume"] is True
+    assert list_items[resumable_failed.id]["can_resume"] is True
+    assert list_items[quota_failed.id]["can_resume"] is False
+    assert list_items[blocked_run.id]["can_resume"] is False
