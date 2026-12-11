@@ -274,6 +274,19 @@ def test_production_rejects_wildcard_cors_origin(monkeypatch):
         get_settings()
 
 
+def test_allowed_origins_strips_trailing_slashes(monkeypatch):
+    monkeypatch.setenv(
+        "ALLOWED_ORIGINS",
+        "https://articledesk-web.onrender.com/, http://localhost:5173/ ",
+    )
+    get_settings.cache_clear()
+    settings = get_settings()
+    assert settings.ALLOWED_ORIGINS == [
+        "https://articledesk-web.onrender.com",
+        "http://localhost:5173",
+    ]
+
+
 def test_init_postgres_checkpointer_creates_checkpoint_tables(db_engine):
     init_postgres_checkpointer(database_url=get_settings().DATABASE_URL)
 
