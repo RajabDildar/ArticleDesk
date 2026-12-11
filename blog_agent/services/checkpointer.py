@@ -98,7 +98,8 @@ def create_checkpointer(
         clean_url = database_url.replace("postgresql+psycopg://", "postgresql://")
         pool = ConnectionPool(
             conninfo=clean_url,
-            max_size=20,
+            min_size=1,
+            max_size=5,
             open=True,
             kwargs={
                 "autocommit": True,

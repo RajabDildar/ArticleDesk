@@ -84,11 +84,24 @@ def login_with_google(
     _session_row, raw_token = create_session(db, user_id=user.id)
     set_session_cookie(response, raw_token)
 
-    # Rotate/issue CSRF cookie
+    # Rotate/issue CSRF cookie and expose token header for cross-origin SPAs
     csrf_token = generate_csrf_token()
     set_csrf_cookie(response, csrf_token)
+    response.headers["X-CSRF-Token"] = csrf_token
 
     return user
+
+
+@router.get("/csrf")
+def get_csrf_token(request: Request, response: Response):
+    """Issues or echoes the CSRF double-submit token cookie and header."""
+    current_settings = get_settings()
+    token = request.cookies.get(current_settings.CSRF_COOKIE_NAME)
+    if not token:
+        token = generate_csrf_token()
+        set_csrf_cookie(response, token)
+    response.headers["X-CSRF-Token"] = token
+    return {"csrf_token": token}
 
 
 @router.post("/logout")
@@ -112,7 +125,15 @@ def logout(
 
 @router.get("/me", response_model=UserResponse)
 def get_current_user_profile(
+    request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
 ):
     """Returns the authenticated user's profile details."""
+    current_settings = get_settings()
+    csrf_token = request.cookies.get(current_settings.CSRF_COOKIE_NAME)
+    if not csrf_token:
+        csrf_token = generate_csrf_token()
+        set_csrf_cookie(response, csrf_token)
+    response.headers["X-CSRF-Token"] = csrf_token
     return current_user

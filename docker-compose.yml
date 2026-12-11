@@ -17,5 +17,55 @@ services:
       timeout: 3s
       retries: 5
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: blog_agent_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SERVICE_ROLE: api
+      ENVIRONMENT: development
+      CHECKPOINT_BACKEND: postgres
+      DATABASE_URL: postgresql+psycopg://postgres:postgrespassword@postgres:5432/blog_agent
+      INNGEST_DEV: "1"
+      INNGEST_BASE_URL: http://host.docker.internal:8288
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    command:
+      - sh
+      - -c
+      - alembic upgrade head && python -m apps.api.db.init_checkpointer && exec uvicorn apps.api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'
+
+  executor:
+    build:
+      context: .
+      dockerfile: Dockerfile.executor
+    container_name: blog_agent_executor
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      SERVICE_ROLE: executor
+      ENVIRONMENT: development
+      CHECKPOINT_BACKEND: postgres
+      DATABASE_URL: postgresql+psycopg://postgres:postgrespassword@postgres:5432/blog_agent
+      INNGEST_DEV: "1"
+      INNGEST_BASE_URL: http://host.docker.internal:8288
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8001:8001"
+
 volumes:
   postgres_data:

@@ -58,6 +58,21 @@ DEFAULT_SAFE_ALTERNATIVES: tuple[str, ...] = (
 )
 
 
+def get_client_ip(request: Request) -> str | None:
+    """Extracts the caller IP address, honoring forwarded proxy headers when enabled."""
+    current_settings = get_settings()
+    if current_settings.TRUST_PROXY_HEADERS:
+        forwarded_for = request.headers.get("x-forwarded-for")
+        if forwarded_for:
+            first_ip = forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+        real_ip = request.headers.get("x-real-ip")
+        if real_ip and real_ip.strip():
+            return real_ip.strip()
+    return request.client.host if request.client else None
+
+
 def _is_run_resumable(run: Run) -> bool:
     """Returns True when the backend permits manual retry/resume for this run."""
     if run.status == RunStatus.PAUSED.value:
@@ -110,7 +125,7 @@ def create_new_run(
     """
     user_id = current_user.id if current_user else None
     anon_id = None if user_id else get_anonymous_id(request, response)
-    client_ip = request.client.host if request.client else None
+    client_ip = get_client_ip(request)
 
     # Abuse rate limit check (IP requests per hour)
     try:
@@ -355,7 +370,7 @@ def submit_human_input(
     anon_id = (
         request.cookies.get(settings.ANONYMOUS_COOKIE_NAME) if not user_id else None
     )
-    client_ip = request.client.host if request.client else None
+    client_ip = get_client_ip(request)
 
     try:
         check_and_increment_abuse_limit(client_ip, db=db)

@@ -23,18 +23,19 @@ export function apiUrl(path: string): string {
   return `${API_BASE_URL}${normalizedPath}`
 }
 
+let fallbackCsrfToken: string | null = null
+
 export function getCsrfToken(): string | null {
-  if (typeof document === 'undefined') {
-    return null
-  }
-  const cookies = document.cookie.split(';')
-  for (const cookie of cookies) {
-    const trimmed = cookie.trim()
-    if (trimmed.startsWith('blog_csrf=')) {
-      return decodeURIComponent(trimmed.slice('blog_csrf='.length))
+  if (typeof document !== 'undefined') {
+    const cookies = document.cookie.split(';')
+    for (const cookie of cookies) {
+      const trimmed = cookie.trim()
+      if (trimmed.startsWith('blog_csrf=')) {
+        return decodeURIComponent(trimmed.slice('blog_csrf='.length))
+      }
     }
   }
-  return null
+  return fallbackCsrfToken
 }
 
 export class ApiError extends Error {
@@ -74,6 +75,14 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers,
     credentials: 'include',
   })
+
+  const responseCsrf = response.headers.get('X-CSRF-Token')
+  if (responseCsrf) {
+    fallbackCsrfToken = responseCsrf
+  }
+  if (path === '/auth/logout' && response.ok) {
+    fallbackCsrfToken = null
+  }
 
   if (!response.ok) {
     let code = 'request_failed'

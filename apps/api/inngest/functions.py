@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import UTC, datetime
 from typing import Any
 
@@ -48,6 +52,86 @@ def _get_interrupt_payload(checkpointer_handle, run_id: str) -> dict[str, Any] |
     return None
 
 
+def _execute_with_timeout(
+    fn: Callable[[], dict[str, Any]],
+    timeout_seconds: int,
+) -> dict[str, Any]:
+    """Runs synchronous graph execution bounded by an application-level wall-clock ceiling."""
+    if timeout_seconds <= 0:
+        return fn()
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(fn)
+    try:
+        return future.result(timeout=timeout_seconds)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _run_graph_lifecycle(
+    *,
+    run_id: str,
+    sink: PostgresDiagnosticsSink,
+    runner: Callable[[Any, Any], dict[str, Any]],
+) -> dict[str, Any]:
+    """Executes a start or resume graph run under checkpointer ownership and timeout protection."""
+    current_settings = get_settings()
+    timeout_seconds = current_settings.EXECUTOR_RUN_TIMEOUT_SECONDS
+    started_at = time.monotonic()
+
+    def _invoke() -> dict[str, Any]:
+        handle = None
+        try:
+            handle = create_checkpointer(backend=current_settings.CHECKPOINT_BACKEND)
+            img_storage = (
+                CloudinaryImageStorage() if is_cloudinary_configured() else None
+            )
+            result = runner(handle, img_storage)
+            _handle_run_outcome(run_id, result, handle)
+            return {"status": "completed", "run_id": run_id}
+        finally:
+            if handle:
+                handle.close()
+
+    try:
+        outcome = _execute_with_timeout(_invoke, timeout_seconds)
+        elapsed = time.monotonic() - started_at
+        logger.info("Run %s finished executor step in %.2fs", run_id, elapsed)
+        return outcome
+    except FuturesTimeoutError as exc:
+        elapsed = time.monotonic() - started_at
+        logger.error(
+            "Run %s exceeded executor ceiling (%ss, elapsed=%.2fs); marking resumable timeout failure",
+            run_id,
+            timeout_seconds,
+            elapsed,
+        )
+        sink.record_event(
+            run_id,
+            {
+                "event": "finish_failure",
+                "message": "Execution time limit reached; run remains resumable from the last saved checkpoint.",
+            },
+        )
+        _handle_run_failure(
+            run_id,
+            exc,
+            error_code="execution_timeout",
+            error_message=(
+                "Article generation reached the safe execution limit and stopped cleanly. "
+                "You can resume from the last checkpoint."
+            ),
+        )
+        return {"status": "failed", "run_id": run_id, "error": "execution_timeout"}
+    except RateLimitRetryExhausted as exc:
+        _handle_rate_limit_pause(run_id, exc)
+        return {"status": "paused", "run_id": run_id}
+    except Exception as exc:
+        logger.exception(f"Run {run_id} failed")
+        _handle_run_failure(run_id, exc)
+        return {"status": "failed", "run_id": run_id, "error": str(exc)}
+
+
 def execute_start_run(run_id: str) -> dict[str, Any]:
     """Synchronous execution step for starting a queued run."""
     with WorkerSessionLocal() as session:
@@ -69,31 +153,18 @@ def execute_start_run(run_id: str) -> dict[str, Any]:
         original_input = run_record.original_input
 
     sink = PostgresDiagnosticsSink(run_id)
-    handle = None
-
-    try:
-        handle = create_checkpointer(backend=settings.CHECKPOINT_BACKEND)
-        img_storage = CloudinaryImageStorage() if is_cloudinary_configured() else None
-        result = agent_run(
+    return _run_graph_lifecycle(
+        run_id=run_id,
+        sink=sink,
+        runner=lambda handle, img_storage: agent_run(
             original_input,
             run_id=run_id,
             diagnostics_sink=sink,
             checkpointer_handle=handle,
             article_repository=PostgresArticleRepository(),
             image_storage=img_storage,
-        )
-        _handle_run_outcome(run_id, result, handle)
-        return {"status": "completed", "run_id": run_id}
-    except RateLimitRetryExhausted as exc:
-        _handle_rate_limit_pause(run_id, exc)
-        return {"status": "paused", "run_id": run_id}
-    except Exception as exc:
-        logger.exception(f"Run {run_id} failed")
-        _handle_run_failure(run_id, exc)
-        return {"status": "failed", "run_id": run_id, "error": str(exc)}
-    finally:
-        if handle:
-            handle.close()
+        ),
+    )
 
 
 def execute_resume_run(
@@ -125,31 +196,18 @@ def execute_resume_run(
         session.commit()
 
     sink = PostgresDiagnosticsSink(run_id)
-    handle = None
-
-    try:
-        handle = create_checkpointer(backend=settings.CHECKPOINT_BACKEND)
-        img_storage = CloudinaryImageStorage() if is_cloudinary_configured() else None
-        result = agent_resume(
+    return _run_graph_lifecycle(
+        run_id=run_id,
+        sink=sink,
+        runner=lambda handle, img_storage: agent_resume(
             run_id=run_id,
             human_response=parsed_response,
             diagnostics_sink=sink,
             checkpointer_handle=handle,
             article_repository=PostgresArticleRepository(),
             image_storage=img_storage,
-        )
-        _handle_run_outcome(run_id, result, handle)
-        return {"status": "completed", "run_id": run_id}
-    except RateLimitRetryExhausted as exc:
-        _handle_rate_limit_pause(run_id, exc)
-        return {"status": "paused", "run_id": run_id}
-    except Exception as exc:
-        logger.exception(f"Resume for run {run_id} failed")
-        _handle_run_failure(run_id, exc)
-        return {"status": "failed", "run_id": run_id, "error": str(exc)}
-    finally:
-        if handle:
-            handle.close()
+        ),
+    )
 
 
 def _handle_run_outcome(run_id: str, result: dict[str, Any], handle) -> None:
@@ -236,7 +294,13 @@ def _handle_rate_limit_pause(run_id: str, exc: RateLimitRetryExhausted) -> None:
         session.commit()
 
 
-def _handle_run_failure(run_id: str, exc: Exception) -> None:
+def _handle_run_failure(
+    run_id: str,
+    exc: Exception,
+    *,
+    error_code: str = "generation_failed",
+    error_message: str = "An internal error occurred during article generation. Please try again.",
+) -> None:
     """Updates run to failed status with sanitized user-facing error message."""
     with WorkerSessionLocal() as session:
         session.execute(
@@ -244,8 +308,8 @@ def _handle_run_failure(run_id: str, exc: Exception) -> None:
             .where(Run.id == run_id)
             .values(
                 status=RunStatus.FAILED.value,
-                error_code="generation_failed",
-                error_message="An internal error occurred during article generation. Please try again.",
+                error_code=error_code,
+                error_message=error_message,
             )
         )
         session.commit()

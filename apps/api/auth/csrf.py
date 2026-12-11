@@ -27,26 +27,32 @@ def set_csrf_cookie(
     Sets the non-HttpOnly CSRF cookie so the frontend SPA can read it
     and attach it to the `X-CSRF-Token` header.
     """
+    current_settings = get_settings()
     if secure is None:
-        secure = settings.cookie_secure
+        secure = current_settings.cookie_secure
 
     response.set_cookie(
-        key=settings.CSRF_COOKIE_NAME,
+        key=current_settings.CSRF_COOKIE_NAME,
         value=token,
-        max_age=settings.SESSION_MAX_AGE_SECONDS,
+        max_age=current_settings.SESSION_MAX_AGE_SECONDS,
         httponly=False,  # Accessible to JavaScript for double-submit
         secure=secure,
-        samesite="lax",
+        samesite=current_settings.COOKIE_SAMESITE,
+        domain=current_settings.COOKIE_DOMAIN,
         path="/",
     )
 
 
 def clear_csrf_cookie(response: Response) -> None:
     """Clears the CSRF cookie."""
+    current_settings = get_settings()
     response.delete_cookie(
-        key=settings.CSRF_COOKIE_NAME,
+        key=current_settings.CSRF_COOKIE_NAME,
         path="/",
-        samesite="lax",
+        domain=current_settings.COOKIE_DOMAIN,
+        secure=current_settings.cookie_secure,
+        httponly=False,
+        samesite=current_settings.COOKIE_SAMESITE,
     )
 
 
@@ -81,11 +87,12 @@ def validate_csrf(request: Request) -> None:
     if request.method.upper() in SAFE_METHODS:
         return
 
+    current_settings = get_settings()
     # Verify origin
     allowed = (
-        settings.ALLOWED_ORIGINS
-        if isinstance(settings.ALLOWED_ORIGINS, list)
-        else [settings.ALLOWED_ORIGINS]
+        current_settings.ALLOWED_ORIGINS
+        if isinstance(current_settings.ALLOWED_ORIGINS, list)
+        else [current_settings.ALLOWED_ORIGINS]
     )
     if not validate_origin(request, allowed):
         raise HTTPException(
@@ -95,8 +102,8 @@ def validate_csrf(request: Request) -> None:
 
     # If request is cookie-authenticated (i.e. has blog_session cookie),
     # CSRF check is strictly mandatory.
-    has_session_cookie = settings.SESSION_COOKIE_NAME in request.cookies
-    cookie_token = request.cookies.get(settings.CSRF_COOKIE_NAME)
+    has_session_cookie = current_settings.SESSION_COOKIE_NAME in request.cookies
+    cookie_token = request.cookies.get(current_settings.CSRF_COOKIE_NAME)
     header_token = request.headers.get("x-csrf-token")
 
     # If there's a CSRF cookie or a session cookie, enforce match

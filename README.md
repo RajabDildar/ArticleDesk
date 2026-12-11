@@ -307,33 +307,59 @@ Optional configuration:
 ```env
 CHECKPOINT_SQLITE_PATH=runs/checkpoints.sqlite
 SESSION_MAX_AGE_SECONDS=604800
+SERVICE_ROLE=full
+COOKIE_SAMESITE=lax
+TRUST_PROXY_HEADERS=true
+EXECUTOR_RUN_TIMEOUT_SECONDS=4800
 ```
 
-`CHECKPOINT_SQLITE_PATH` controls where the LangGraph SQLite checkpoint database is created. It defaults to `runs/checkpoints.sqlite` if unset.
+`CHECKPOINT_SQLITE_PATH` controls where the LangGraph SQLite checkpoint database is created for local CLI runs. It defaults to `runs/checkpoints.sqlite` if unset.
 
 Never commit `.env` or real API credentials.
 
-### Starting the local PostgreSQL database
+### Canonical local development setup
 
-A `docker-compose.yml` is provided for local development:
+#### Option 1: Docker Compose (`postgres` + `api` + `executor`) + Inngest Dev Server + Vite
+
+The canonical v3 `docker-compose.yml` runs `postgres`, `api` (`SERVICE_ROLE=api` on `:8000`), and `executor` (`SERVICE_ROLE=executor` on `:8001`) without Redis or RQ:
 
 ```bash
-docker compose up -d
+# 1. Start Postgres, API (runs Alembic + PostgresSaver init automatically), and Executor
+docker compose up -d --build
+
+# 2. Point the Inngest Dev Server at the executor /api/inngest endpoint
+npx inngest-cli@latest dev -u http://localhost:8001/api/inngest --no-discovery
+
+# 3. Start the React frontend in apps/web
+cd apps/web
+cp .env.example .env.local
+npm install
+npm run dev
 ```
 
-Apply the application Alembic migrations (application tables only — LangGraph checkpoint tables are managed separately by LangGraph):
+#### Option 2: Host Python processes + Postgres container
 
 ```bash
+# 1. Start only PostgreSQL in Docker
+docker compose up -d postgres
+
+# 2. Apply Alembic migrations (application tables only) and create test DB if running API tests
 uv run alembic upgrade head
+uv run python -c "import psycopg; conn = psycopg.connect('postgresql://postgres:postgrespassword@localhost:5432/postgres', autocommit=True); conn.execute('CREATE DATABASE blog_agent_test') if not conn.execute(\"SELECT 1 FROM pg_database WHERE datname='blog_agent_test'\").fetchone() else None; conn.close()"
+DATABASE_URL=postgresql+psycopg://postgres:postgrespassword@localhost:5432/blog_agent_test uv run alembic upgrade head
+
+# 3. Initialize LangGraph PostgresSaver checkpoint tables
+uv run python -m apps.api.db.init_checkpointer
+
+# 4. Start API and Executor (or single combined process with SERVICE_ROLE=full)
+SERVICE_ROLE=api uv run uvicorn apps.api.main:app --reload --port 8000
+SERVICE_ROLE=executor uv run uvicorn apps.api.main:app --reload --port 8001
+
+# 5. Start Inngest Dev Server pointing at the executor endpoint
+INNGEST_DEV=1 npx inngest-cli@latest dev -u http://localhost:8001/api/inngest --no-discovery
 ```
 
-### Starting the FastAPI backend
-
-```bash
-uv run uvicorn apps.api.main:app --reload
-```
-
-The API will be available at `http://localhost:8000`. The health endpoint is at `GET /healthz`.
+The API is available at `http://localhost:8000`, the executor at `http://localhost:8001`, the Inngest Dev UI at `http://localhost:8288`, and health endpoints at `GET /healthz`.
 
 ## Run (CLI)
 
@@ -662,6 +688,26 @@ npm test                     # Vitest + React Testing Library
 npm run build
 npm run test:e2e             # Playwright Chromium E2E & responsive checks
 ```
+
+## CI/CD and Cardless Production Architecture (Phase 7)
+
+### Continuous Integration (`.github/workflows/ci.yml`)
+
+GitHub Actions runs on pull requests and pushes to `v3-development` and `main`:
+
+- **Backend & Core (`backend`):** Python 3.14 (`uv sync --frozen`), Ruff lint & format checks, PostgreSQL 16 service container initializing both `blog_agent` and `blog_agent_test` via Alembic + `PostgresSaver`, and the full deterministic `pytest` suite (no live paid provider calls).
+- **Frontend (`frontend`):** Node 22 (`npm ci`), `tsc -b`, `oxlint`, Vitest, production Vite build, and Playwright Chromium E2E suite.
+- **Containers (`docker`):** Builds `Dockerfile.api` and `Dockerfile.executor` and verifies isolated `SERVICE_ROLE=api` vs `SERVICE_ROLE=executor` route boundaries.
+
+### Cardless `$0/month` Deployment Topology (`render.yaml`)
+
+- **Frontend:** Render Static Site (`apps/web`, `/* -> /index.html` SPA rewrite).
+- **API:** Render Free Web Service (`Dockerfile.api`, `SERVICE_ROLE=api`, `TRUST_PROXY_HEADERS=true`).
+- **Executor:** Render Free Web Service (`Dockerfile.executor`, `SERVICE_ROLE=executor`, Inngest `/api/inngest` protected by `INNGEST_SIGNING_KEY`, bounded by `EXECUTOR_RUN_TIMEOUT_SECONDS`).
+- **Database & Checkpoints:** Neon Free PostgreSQL (application tables via Alembic + LangGraph `PostgresSaver` checkpoint tables).
+- **Orchestration & Cron:** Inngest Hobby (`ArticleDesk-start-run`, `ArticleDesk-resume-run`, `ArticleDesk-cleanup-expired-runs`).
+- **Images:** Cloudinary Free authenticated storage served through `/articles/{id}/assets/{filename}` signed redirects.
+- **Excluded dependencies:** No Railway, no Redis, no RQ, no Cloudflare R2, no Render Background Worker, and no paid Cron jobs.
 
 ## Development principles
 

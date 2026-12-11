@@ -109,28 +109,34 @@ def set_session_cookie(
     secure: bool | None = None,
 ) -> None:
     """Sets the HttpOnly session cookie."""
+    current_settings = get_settings()
     if max_age_seconds is None:
-        max_age_seconds = settings.SESSION_MAX_AGE_SECONDS
+        max_age_seconds = current_settings.SESSION_MAX_AGE_SECONDS
     if secure is None:
-        secure = settings.cookie_secure
+        secure = current_settings.cookie_secure
 
     response.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
+        key=current_settings.SESSION_COOKIE_NAME,
         value=raw_token,
         max_age=max_age_seconds,
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=current_settings.COOKIE_SAMESITE,
+        domain=current_settings.COOKIE_DOMAIN,
         path="/",
     )
 
 
 def clear_session_cookie(response: Response) -> None:
     """Clears the session cookie from the browser."""
+    current_settings = get_settings()
     response.delete_cookie(
-        key=settings.SESSION_COOKIE_NAME,
+        key=current_settings.SESSION_COOKIE_NAME,
         path="/",
-        samesite="lax",
+        domain=current_settings.COOKIE_DOMAIN,
+        secure=current_settings.cookie_secure,
+        httponly=True,
+        samesite=current_settings.COOKIE_SAMESITE,
     )
 
 
@@ -140,18 +146,20 @@ def set_anonymous_cookie(
     secure: bool | None = None,
 ) -> None:
     """Sets the anonymous user cookie."""
+    current_settings = get_settings()
     if secure is None:
-        secure = settings.cookie_secure
+        secure = current_settings.cookie_secure
 
     # 30-day retention for anonymous cookie
     max_age = 30 * 24 * 3600
     response.set_cookie(
-        key=settings.ANONYMOUS_COOKIE_NAME,
+        key=current_settings.ANONYMOUS_COOKIE_NAME,
         value=anonymous_id,
         max_age=max_age,
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=current_settings.COOKIE_SAMESITE,
+        domain=current_settings.COOKIE_DOMAIN,
         path="/",
     )
 

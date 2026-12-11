@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - v3-development
+  push:
+    branches:
+      - main
+      - v3-development
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend & Core Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+          POSTGRES_DB: blog_agent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgrespassword@localhost:5432/blog_agent
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgrespassword@localhost:5432/blog_agent_test
+      ENVIRONMENT: development
+      CHECKPOINT_BACKEND: postgres
+      SESSION_SECRET_KEY: ci_test_session_secret_key_change_in_production
+      GOOGLE_CLIENT_ID: mock-google-client-id.apps.googleusercontent.com
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
+      INNGEST_APP_ID: ArticleDesk
+      INNGEST_DEV: "1"
+      GROQ_API_KEY: test-groq-key
+      GOOGLE_API_KEY: test-google-key
+      TAVILY_API_KEY: test-tavily-key
+      CLOUDFLARE_ACCOUNT_ID: test-cf-account
+      CLOUDFLARE_API_TOKEN: test-cf-token
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.14"
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Run Ruff lint and format checks
+        run: |
+          uvx ruff check .
+          uvx ruff format --check .
+
+      - name: Create test database
+        run: |
+          uv run python -c "
+          import psycopg
+          with psycopg.connect('postgresql://postgres:postgrespassword@localhost:5432/postgres', autocommit=True) as conn:
+              exists = conn.execute(\"SELECT 1 FROM pg_database WHERE datname = 'blog_agent_test'\").fetchone()
+              if not exists:
+                  conn.execute('CREATE DATABASE blog_agent_test')
+          "
+
+      - name: Run Alembic migrations on primary and test databases
+        run: |
+          uv run alembic upgrade head
+          DATABASE_URL="${TEST_DATABASE_URL}" uv run alembic upgrade head
+
+      - name: Initialize LangGraph PostgresSaver checkpoint tables
+        run: uv run python -m apps.api.db.init_checkpointer
+
+      - name: Run pytest suite
+        run: uv run pytest
+
+      - name: Verify evaluation CLI entrypoint
+        run: uv run python -m eval.run_eval --help
+
+  frontend:
+    name: Frontend Checks, Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit and integration tests
+        run: npm test
+
+      - name: Production build
+        env:
+          VITE_API_BASE_URL: /api
+          VITE_GOOGLE_CLIENT_ID: mock-google-client-id.apps.googleusercontent.com
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E tests
+        run: npm run test:e2e
+
+  docker:
+    name: Docker Image Builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.api
+          push: false
+          load: true
+          tags: articledesk-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Build Executor image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.executor
+          push: false
+          load: true
+          tags: articledesk-executor:ci
+          cache-from: type=gha,scope=executor
+          cache-to: type=gha,scope=executor,mode=max
+
+      - name: Verify built container entrypoints
+        run: |
+          docker run --rm articledesk-api:ci python -c "import os; from apps.api.main import app; paths = set(app.openapi()['paths']); assert os.getuid() != 0 and '/healthz' in paths and '/runs' in paths and '/api/inngest' not in paths"
+          docker run --rm -e GROQ_API_KEY=test-groq -e GOOGLE_API_KEY=test-google -e TAVILY_API_KEY=test-tavily articledesk-executor:ci python -c "import os; from apps.api.main import app; paths = set(app.openapi()['paths']); assert os.getuid() != 0 and '/healthz' in paths and '/api/inngest' in paths and '/runs' not in paths"

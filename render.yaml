@@ -1,0 +1,108 @@
+services:
+  - type: web
+    name: blog-agent-executor
+    runtime: docker
+    dockerfilePath: ./Dockerfile.executor
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: SERVICE_ROLE
+        value: executor
+      - key: CHECKPOINT_BACKEND
+        value: postgres
+      - key: INNGEST_APP_ID
+        value: ArticleDesk
+      - key: EXECUTOR_RUN_TIMEOUT_SECONDS
+        value: "4800"
+      - key: DATABASE_URL
+        sync: false
+      - key: INNGEST_EVENT_KEY
+        sync: false
+      - key: INNGEST_SIGNING_KEY
+        sync: false
+      - key: SESSION_SECRET_KEY
+        sync: false
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+
+  - type: web
+    name: blog-agent-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.api
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: SERVICE_ROLE
+        value: api
+      - key: CHECKPOINT_BACKEND
+        value: postgres
+      - key: INNGEST_APP_ID
+        value: ArticleDesk
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: AUTHENTICATED_DAILY_RUN_LIMIT
+        value: "5"
+      - key: ANONYMOUS_DAILY_IP_LIMIT
+        value: "5"
+      - key: INTENT_REQUESTS_PER_IP_PER_HOUR
+        value: "20"
+      - key: ANONYMOUS_RETENTION_HOURS
+        value: "48"
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: SESSION_SECRET_KEY
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: INNGEST_EVENT_KEY
+        sync: false
+      - key: INNGEST_SIGNING_KEY
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+
+  - type: web
+    name: blog-agent-web
+    runtime: static
+    rootDir: apps/web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+      - key: VITE_GOOGLE_CLIENT_ID
+        sync: false
+    routes:
+      # Optional same-origin API proxy (replace <api-service-url> with your blog-agent-api URL if using VITE_API_BASE_URL=/api)
+      # - type: rewrite
+      #   source: /api/*
+      #   destination: https://<api-service-url>.onrender.com/*
+      - type: rewrite
+        source: /*
+        destination: /index.html
