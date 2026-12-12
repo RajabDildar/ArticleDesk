@@ -3,8 +3,9 @@ import httpx
 import pytest
 from google.genai import errors as genai_errors
 from langgraph.types import RetryPolicy
+from tavily import errors as tavily_errors
 
-from config.settings import (
+from blog_agent.config.settings import (
     is_transient_provider_error,
     provider_retry_policy,
 )
@@ -183,6 +184,12 @@ def test_retry_policy_does_not_retry_gemini_bad_request():
     )
 
     assert provider_retry_policy.retry_on(exc) is False
+
+
+def test_tavily_timeout_error_is_retryable():
+    exc = tavily_errors.TimeoutError(60)
+    assert is_transient_provider_error(exc) is True
+    assert provider_retry_policy.retry_on(exc) is True
 
 
 def test_value_error_is_not_retryable():

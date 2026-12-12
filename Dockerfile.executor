@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+FROM python:3.14-slim
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=0 \
+    PATH="/app/.venv/bin:$PATH" \
+    SERVICE_ROLE=executor
+
+WORKDIR /app
+
+# Install dependencies cleanly from uv.lock first for layer caching.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+# Copy application source and install root package without dev dependencies.
+COPY README.md alembic.ini ./
+COPY blog_agent ./blog_agent
+COPY apps ./apps
+RUN uv sync --frozen --no-dev --no-editable
+
+RUN useradd --create-home --shell /bin/bash appuser \
+    && mkdir -p /app/runs \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 8001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import os, urllib.request; port = os.environ.get('PORT', '8001'); urllib.request.urlopen(f'http://127.0.0.1:{port}/healthz', timeout=3)"
+
+CMD ["sh", "-c", "exec uvicorn apps.api.main:app --host 0.0.0.0 --port ${PORT:-8001} --proxy-headers --forwarded-allow-ips='*'"]

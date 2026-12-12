@@ -10,7 +10,7 @@ from pathlib import Path
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
-from services.checkpointer import create_checkpointer
+from blog_agent.services.checkpointer import create_checkpointer
 
 
 class RecoveryState(TypedDict):
@@ -151,6 +151,7 @@ def run_child(
         cwd=Path.cwd(),
         capture_output=True,
         text=True,
+        check=False,
     )
 
 

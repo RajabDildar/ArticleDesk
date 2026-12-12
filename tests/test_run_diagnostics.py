@@ -2,11 +2,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from services.rate_limits import (
+import pytest
+
+from blog_agent.services.rate_limits import (
     RateLimitInfo,
     RateLimitRetryExhausted,
 )
-from services.run_diagnostics import (
+from blog_agent.services.run_diagnostics import (
     RunDiagnostics,
     instrument_node,
 )
@@ -314,7 +316,7 @@ def test_instrument_node_records_groq_rate_limit_event(
     slept = []
 
     monkeypatch.setattr(
-        "services.run_diagnostics.time.sleep",
+        "blog_agent.services.run_diagnostics.time.sleep",
         lambda seconds: slept.append(seconds),
     )
 
@@ -397,7 +399,7 @@ def test_instrument_node_stops_long_groq_rate_limit_retry(
     slept = []
 
     monkeypatch.setattr(
-        "services.run_diagnostics.time.sleep",
+        "blog_agent.services.run_diagnostics.time.sleep",
         lambda seconds: slept.append(seconds),
     )
 
@@ -426,7 +428,7 @@ def test_instrument_node_stops_long_groq_rate_limit_retry(
         provider="groq",
     )
 
-    try:
+    with pytest.raises(RateLimitRetryExhausted) as exc_info:
         wrapped(
             {},
             FakeRuntime(
@@ -434,17 +436,7 @@ def test_instrument_node_stops_long_groq_rate_limit_retry(
                 node_attempt=1,
             ),
         )
-    except Exception as exc:
-        assert isinstance(
-            exc,
-            RateLimitRetryExhausted,
-        )
-        assert isinstance(
-            exc.__cause__,
-            FakeRateLimitError,
-        )
-    else:
-        raise AssertionError("Expected RateLimitRetryExhausted")
+    assert isinstance(exc_info.value.__cause__, FakeRateLimitError)
 
     assert slept == []
 
@@ -458,7 +450,7 @@ def test_instrument_node_does_not_sleep_on_final_rate_limit_attempt(
     slept = []
 
     monkeypatch.setattr(
-        "services.run_diagnostics.time.sleep",
+        "blog_agent.services.run_diagnostics.time.sleep",
         lambda seconds: slept.append(seconds),
     )
 
@@ -486,7 +478,7 @@ def test_instrument_node_does_not_sleep_on_final_rate_limit_attempt(
         provider="groq",
     )
 
-    try:
+    with pytest.raises(RateLimitRetryExhausted) as exc_info:
         wrapped(
             {},
             FakeRuntime(
@@ -494,17 +486,7 @@ def test_instrument_node_does_not_sleep_on_final_rate_limit_attempt(
                 node_attempt=4,
             ),
         )
-    except Exception as exc:
-        assert isinstance(
-            exc,
-            RateLimitRetryExhausted,
-        )
-        assert isinstance(
-            exc.__cause__,
-            FakeRateLimitError,
-        )
-    else:
-        raise AssertionError("Expected RateLimitRetryExhausted")
+    assert isinstance(exc_info.value.__cause__, FakeRateLimitError)
 
     assert slept == []
 
@@ -610,7 +592,9 @@ def test_record_provider_call_counts_actual_invocations_separately_from_node_att
     diagnostics.finish_success({})
 
     data = json.loads(
-        Path("runs", "provider-calls-test", "diagnostics.json").read_text(encoding="utf-8")
+        Path("runs", "provider-calls-test", "diagnostics.json").read_text(
+            encoding="utf-8"
+        )
     )
 
     # provider_calls tracks actual invocations.

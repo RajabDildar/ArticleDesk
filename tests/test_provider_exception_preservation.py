@@ -2,8 +2,15 @@ import groq
 import httpx
 import pytest
 
-from nodes import editor, image_planner, orchestrator, research, revision, router
-from schemas.models import Plan, Task
+from blog_agent.nodes import (
+    editor,
+    image_planner,
+    orchestrator,
+    research,
+    revision,
+    router,
+)
+from blog_agent.schemas.models import Plan, Task
 
 
 def make_rate_limit_error() -> groq.RateLimitError:

@@ -1,5 +1,5 @@
 [project]
-name = "blog-agent"
+name = "ArticleDesk"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -17,9 +17,32 @@ dependencies = [
     "markdown-it-py[linkify]==4.2.0",
     "mdformat==1.0.0",
     "mdformat-gfm==1.0.0",
+    "fastapi>=0.141.1",
+    "uvicorn>=0.54.0",
+    "sqlalchemy>=2.1.0",
+    "alembic>=1.20.0",
+    "psycopg[binary]>=3.3.6",
+    "pydantic-settings>=2.15.0",
+    "google-auth>=2.56.3",
+    "langgraph-checkpoint-postgres>=2.0.0",
+    "psycopg-pool>=3.2.0",
+    "inngest>=0.5.19",
+    "cloudinary>=1.41.0",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "httpx>=0.28.1",
 ]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["blog_agent*"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]

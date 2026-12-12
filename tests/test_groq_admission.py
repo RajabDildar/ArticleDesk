@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from services.groq_admission import (
+from blog_agent.services.groq_admission import (
     GroqAdmissionController,
     invoke_with_groq_admission,
 )
@@ -105,9 +105,8 @@ def test_exception_releases_concurrency_slot():
         max_concurrent_generations=1,
     )
 
-    with pytest.raises(RuntimeError):
-        with controller.generation():
-            raise RuntimeError("provider failed")
+    with pytest.raises(RuntimeError), controller.generation():
+        raise RuntimeError("provider failed")
 
     acquired = threading.Event()
 

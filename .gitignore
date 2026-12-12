@@ -10,12 +10,30 @@ wheels/
 .venv
 .vscode
 .codex
+.agents
+.agent
 docs/
 AGENTS.md
 CLAUDE.md
+skills-lock.json
 .claude
 .env
 .pytest_cache
+.ruff_cache
 eval/runs/
 # Per-run staging artifacts
 runs/
+generated_blogs/
+images/
+
+# Frontend (apps/web)
+node_modules/
+apps/web/dist/
+apps/web/.env.local
+apps/web/.env.*.local
+apps/web/test-results/
+apps/web/playwright-report/
+.impeccable/review/
+.impeccable/questions/
+.impeccable/mocks/
+
