@@ -6,6 +6,7 @@ import { ArticleCard } from '@/components/ArticleCard'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useFeatureToggle } from '@/hooks/useFeatureToggle'
 import { galleryApi } from '@/lib/api'
 import type { GalleryItemResponse } from '@/types/api'
 
@@ -16,6 +17,20 @@ export function GalleryPage() {
   const [items, setItems] = React.useState<GalleryItemResponse[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+
+  const handleFeatureUpdated = React.useCallback(
+    (target: GalleryItemResponse, nextFeatured: boolean) => {
+      setItems((prev) =>
+        prev.map((item) => (item.id === target.id ? { ...item, featured: nextFeatured } : item)),
+      )
+    },
+    [],
+  )
+
+  const { canToggleFeatured, togglingId, featureError, toggleFeatured } =
+    useFeatureToggle(handleFeatureUpdated)
+
+  const displayError = featureError || error
 
   const changePage = (nextPage: number) => {
     setLoading(true)
@@ -59,9 +74,9 @@ export function GalleryPage() {
         </Button>
       </div>
 
-      {error && (
+      {displayError && (
         <Alert variant="danger" className="mb-6">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{displayError}</AlertDescription>
         </Alert>
       )}
 
@@ -75,7 +90,13 @@ export function GalleryPage() {
         <>
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((article) => (
-              <ArticleCard key={article.id} article={article} />
+              <ArticleCard
+                key={article.id}
+                article={article}
+                canToggleFeatured={canToggleFeatured}
+                togglingFeatured={togglingId === article.id}
+                onToggleFeatured={(target) => void toggleFeatured(target)}
+              />
             ))}
           </div>
 

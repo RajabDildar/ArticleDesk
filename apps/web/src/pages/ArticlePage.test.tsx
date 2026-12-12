@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -229,5 +229,112 @@ describe('ArticlePage', () => {
     await user.click(signInPublishBtn)
 
     expect(await screen.findByRole('heading', { name: 'Sign in to ArticleDesk' })).toBeInTheDocument()
+  })
+
+  it('allows signed-in admin to feature and unfeature another user public article in one click', async () => {
+    document.cookie = 'blog_csrf=csrf-admin-456; path=/'
+    const otherUserPublicArticle = makeArticle({
+      visibility: 'public',
+      featured: false,
+      is_owner: false,
+      owner_requires_signin: false,
+    })
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/auth/me')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: 'admin-1',
+              email: 'admin@example.com',
+              display_name: 'Site Admin',
+              avatar_url: null,
+              is_admin: true,
+              created_at: '2026-10-01T00:00:00Z',
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      if (url.endsWith('/articles/art-1')) {
+        return Promise.resolve(new Response(JSON.stringify(otherUserPublicArticle), { status: 200 }))
+      }
+      if (url.endsWith('/runs/art-1/feature') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as { featured: boolean }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ id: 'art-1', visibility: 'public', featured: body.featured }),
+            { status: 200 },
+          ),
+        )
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderArticlePage()
+    const featureBtn = await screen.findByRole('button', { name: 'Feature' })
+    expect(screen.queryByRole('button', { name: 'Publish to Gallery' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Unpublish' })).not.toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(featureBtn)
+
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([url, init]) => String(url).endsWith('/runs/art-1/feature') && init?.method === 'PATCH',
+      )
+      expect(patchCall).toBeDefined()
+      expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({ featured: true })
+      const headers = patchCall?.[1]?.headers as Headers | undefined
+      expect(headers?.get('X-CSRF-Token')).toBe('csrf-admin-456')
+      expect(screen.getByRole('button', { name: 'Unfeature' })).toBeInTheDocument()
+      expect(within(screen.getByRole('article')).getByText('Featured')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Unfeature' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Feature' })).toBeInTheDocument()
+      expect(within(screen.getByRole('article')).queryByText('Featured')).not.toBeInTheDocument()
+    })
+  })
+
+  it('hides admin feature button for non-admins and private articles', async () => {
+    const privateAdminArticle = makeArticle({
+      visibility: 'private',
+      featured: false,
+      is_owner: true,
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.endsWith('/auth/me')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 'admin-1',
+                email: 'admin@example.com',
+                display_name: 'Site Admin',
+                avatar_url: null,
+                is_admin: true,
+                created_at: '2026-10-01T00:00:00Z',
+              }),
+              { status: 200 },
+            ),
+          )
+        }
+        if (url.endsWith('/articles/art-1')) {
+          return Promise.resolve(new Response(JSON.stringify(privateAdminArticle), { status: 200 }))
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }))
+      }),
+    )
+
+    renderArticlePage()
+    expect(await screen.findByRole('button', { name: 'Publish to Gallery' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Feature' })).not.toBeInTheDocument()
   })
 })

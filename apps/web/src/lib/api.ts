@@ -147,6 +147,11 @@ export const runsApi = {
       method: 'PATCH',
       body: JSON.stringify({ visibility }),
     }),
+  updateFeatured: (runId: string, featured: boolean) =>
+    apiFetch<RunResponse>(`/runs/${runId}/feature`, {
+      method: 'PATCH',
+      body: JSON.stringify({ featured }),
+    }),
 }
 
 export const articlesApi = {

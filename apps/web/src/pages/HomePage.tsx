@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { useFeatureToggle } from '@/hooks/useFeatureToggle'
 import { ApiError, galleryApi, runsApi } from '@/lib/api'
 import { pickRandomTopics } from '@/lib/topics'
 import type { GalleryItemResponse } from '@/types/api'
@@ -44,6 +45,29 @@ export function HomePage() {
   const [featured, setFeatured] = React.useState<GalleryItemResponse[]>([])
   const [latest, setLatest] = React.useState<GalleryItemResponse[]>([])
   const [loadingArticles, setLoadingArticles] = React.useState(true)
+
+  const handleHomeFeatureUpdated = React.useCallback(
+    async (target: GalleryItemResponse, nextFeatured: boolean) => {
+      setLatest((prev) =>
+        prev.map((item) => (item.id === target.id ? { ...item, featured: nextFeatured } : item)),
+      )
+      setFeatured((prev) =>
+        nextFeatured
+          ? prev.some((item) => item.id === target.id)
+            ? prev.map((item) => (item.id === target.id ? { ...item, featured: true } : item))
+            : [{ ...target, featured: true }, ...prev].slice(0, 6)
+          : prev.filter((item) => item.id !== target.id),
+      )
+      const refreshed = await galleryApi.featured().catch(() => null)
+      if (refreshed) {
+        setFeatured(refreshed.slice(0, 6))
+      }
+    },
+    [],
+  )
+
+  const { canToggleFeatured, togglingId, featureError, toggleFeatured } =
+    useFeatureToggle(handleHomeFeatureUpdated)
 
   React.useEffect(() => {
     let active = true
@@ -244,6 +268,12 @@ export function HomePage() {
           </Link>
         </div>
 
+        {featureError && (
+          <Alert variant="danger" className="mb-6">
+            <AlertDescription>{featureError}</AlertDescription>
+          </Alert>
+        )}
+
         {loadingArticles ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((idx) => (
@@ -253,7 +283,13 @@ export function HomePage() {
         ) : featured.length > 0 ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {featured.map((article) => (
-              <ArticleCard key={article.id} article={article} />
+              <ArticleCard
+                key={article.id}
+                article={article}
+                canToggleFeatured={canToggleFeatured}
+                togglingFeatured={togglingId === article.id}
+                onToggleFeatured={(target) => void toggleFeatured(target)}
+              />
             ))}
           </div>
         ) : (
@@ -297,7 +333,13 @@ export function HomePage() {
         ) : latest.length > 0 ? (
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {latest.map((article) => (
-              <ArticleCard key={article.id} article={article} />
+              <ArticleCard
+                key={article.id}
+                article={article}
+                canToggleFeatured={canToggleFeatured}
+                togglingFeatured={togglingId === article.id}
+                onToggleFeatured={(target) => void toggleFeatured(target)}
+              />
             ))}
           </div>
         ) : (

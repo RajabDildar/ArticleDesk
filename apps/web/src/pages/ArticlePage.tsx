@@ -1,4 +1,4 @@
-import { ArrowLeft, Globe, Lock } from 'lucide-react'
+import { ArrowLeft, Globe, Lock, Star } from 'lucide-react'
 import * as React from 'react'
 import { Link, useParams } from 'react-router-dom'
 
@@ -14,12 +14,13 @@ import type { ArticleResponse } from '@/types/api'
 
 export function ArticlePage() {
   const { articleId } = useParams<{ articleId: string }>()
-  const { openSignInModal } = useAuth()
+  const { user, openSignInModal } = useAuth()
 
   const [article, setArticle] = React.useState<ArticleResponse | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [notFound, setNotFound] = React.useState(false)
   const [updatingVisibility, setUpdatingVisibility] = React.useState(false)
+  const [updatingFeatured, setUpdatingFeatured] = React.useState(false)
   const [statusError, setStatusError] = React.useState<string | null>(null)
 
   const loadArticle = React.useCallback(async () => {
@@ -113,6 +114,29 @@ export function ArticlePage() {
     void performVisibilityChange('public')
   }
 
+  const handleToggleFeatured = async () => {
+    if (!article || updatingFeatured || !user?.is_admin || article.visibility !== 'public') {
+      return
+    }
+    setUpdatingFeatured(true)
+    setStatusError(null)
+    try {
+      const updated = await runsApi.updateFeatured(article.id, !article.featured)
+      setArticle((prev) =>
+        prev
+          ? {
+              ...prev,
+              featured: updated.featured,
+            }
+          : prev,
+      )
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Could not update featured status.')
+    } finally {
+      setUpdatingFeatured(false)
+    }
+  }
+
   if (loading) {
     return (
       <article className="mx-auto max-w-[68ch] px-4 py-14 sm:px-6">
@@ -181,25 +205,54 @@ export function ArticlePage() {
                 )}
               </Badge>
             )}
+            {article.visibility === 'public' && article.featured && (
+              <Badge variant="accent">
+                <Star className="h-3 w-3 fill-current" />
+                Featured
+              </Badge>
+            )}
           </div>
 
-          {article.is_owner && (
-            <Button
-              type="button"
-              size="sm"
-              variant={article.visibility === 'public' ? 'outline' : 'accent'}
-              disabled={updatingVisibility}
-              onClick={handlePublishClick}
-            >
-              {updatingVisibility
-                ? 'Updating...'
-                : article.visibility === 'public'
-                  ? 'Unpublish'
-                  : article.owner_requires_signin
-                    ? 'Sign in to Publish'
-                    : 'Publish to Gallery'}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {user?.is_admin && article.visibility === 'public' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={updatingFeatured}
+                aria-pressed={article.featured}
+                onClick={() => void handleToggleFeatured()}
+                className="gap-1.5"
+              >
+                <Star className={article.featured ? 'h-3.5 w-3.5 fill-current text-accent' : 'h-3.5 w-3.5'} />
+                <span>
+                  {updatingFeatured
+                    ? 'Saving...'
+                    : article.featured
+                      ? 'Unfeature'
+                      : 'Feature'}
+                </span>
+              </Button>
+            )}
+
+            {article.is_owner && (
+              <Button
+                type="button"
+                size="sm"
+                variant={article.visibility === 'public' ? 'outline' : 'accent'}
+                disabled={updatingVisibility}
+                onClick={handlePublishClick}
+              >
+                {updatingVisibility
+                  ? 'Updating...'
+                  : article.visibility === 'public'
+                    ? 'Unpublish'
+                    : article.owner_requires_signin
+                      ? 'Sign in to Publish'
+                      : 'Publish to Gallery'}
+              </Button>
+            )}
+          </div>
         </div>
 
         <h1 className="mt-5 font-serif text-3xl font-semibold leading-[1.15] tracking-tight text-ink sm:text-4xl">
