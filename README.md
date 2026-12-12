@@ -1,10 +1,12 @@
 # ArticleDesk
 
-A Python-based technical blog generation workflow built with LangGraph, LangChain, Groq, Gemini, Tavily, and Cloudflare Workers AI.
+A full-stack technical article generation and publishing application powered by LangGraph, FastAPI, React, PostgreSQL (Neon), Inngest, and Cloudinary.
 
-The agent validates user requests via an Intent Gateway, supports human-in-the-loop clarification for vague topics, decides whether research is needed via a research router, plans the article, generates sections in parallel, reviews and revises the content, validates Markdown, plans and generates images, validates the final artifact, and saves the result only after the final checks pass.
+Users submit an initial technical request on the web (or via the CLI), pass through an Intent Gateway with safety enforcement and bounded one-round human-in-the-loop clarification, watch live progress without any chatbot composer, and read sanitized Markdown articles backed by PostgreSQL persistence and signed Cloudinary images.
 
-Graph execution is checkpointed, so a run that fails partway through — a provider outage, a node error, or even the process being killed — can be resumed from the last completed step instead of starting over.
+Graph execution is checkpointed at every super-step boundary (`PostgresSaver` in web/production, SQLite in CLI), so a run that pauses for input or fails partway through—a provider outage, a node error, or a container restart—can be resumed from the last completed step instead of starting over.
+
+**Live Production App:** [https://articledesk-web.onrender.com](https://articledesk-web.onrender.com)
 
 ## What it does
 
@@ -150,6 +152,7 @@ ArticleDesk/
 │   │   │   └── csrf.py            # Double-submit-cookie CSRF + Origin validation
 │   │   ├── db/
 │   │   │   ├── base.py            # SQLAlchemy DeclarativeBase
+│   │   │   ├── init_checkpointer.py # Idempotent LangGraph PostgresSaver schema init
 │   │   │   ├── models.py          # User, Session, Run, RunEvent, RateLimitBucket models
 │   │   │   ├── session.py         # Pooled engine and get_db generator
 │   │   │   └── migrations/        # Alembic (application tables only)
@@ -160,7 +163,7 @@ ArticleDesk/
 │   │   ├── maintenance/
 │   │   │   └── cleanup_expired_runs.py  # Expired run & rate-limit bucket cleanup task
 │   │   ├── routers/
-│   │   │   ├── auth.py            # POST /auth/google, POST /auth/logout, GET /auth/me
+│   │   │   ├── auth.py            # POST /auth/google, POST /auth/logout, GET /auth/me, GET /auth/csrf
 │   │   │   ├── runs.py            # POST /runs, GET /runs, POST /runs/{id}/input, SSE /events, ...
 │   │   │   ├── articles.py        # GET /articles/{id}, GET /articles/{id}/assets/{filename}
 │   │   │   └── gallery.py         # GET /gallery, GET /featured
@@ -178,6 +181,7 @@ ArticleDesk/
 │       ├── src/
 │       │   ├── components/        # Layout, Navbar, Footer, MarkdownArticle, ProgressTimeline, UI primitives
 │       │   ├── context/           # AuthContext (Google Identity Services + session state)
+│       │   ├── hooks/             # useFeatureToggle (admin single-click feature control)
 │       │   ├── lib/               # API/CSRF client, static topic pool, SSE stage mapper
 │       │   └── pages/             # Home, Run, Article, Gallery, My Generations, 404
 │       ├── .env.example           # Frontend environment template (VITE_API_BASE_URL, VITE_GOOGLE_CLIENT_ID)
@@ -185,6 +189,9 @@ ArticleDesk/
 │       ├── playwright.config.ts
 │       ├── vite.config.ts
 │       └── vitest.config.ts
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # Phase 7: GitHub Actions (backend, frontend, Docker builds)
 ├── blog_agent/
 │   ├── __init__.py                # public API: run(), resume()
 │   ├── config/
@@ -209,7 +216,11 @@ ArticleDesk/
 ├── images/
 ├── tests/
 ├── alembic.ini
-├── docker-compose.yml             # Phase 3: local PostgreSQL container
+├── docker-compose.yml             # Phase 7: postgres + api + executor (no Redis)
+├── Dockerfile.api                 # Phase 7: FastAPI web service image
+├── Dockerfile.executor            # Phase 7: Inngest executor service image
+├── .dockerignore
+├── render.yaml                    # Phase 7: Render cardless $0 blueprint reference
 ├── .env.example
 ├── .gitignore
 ├── LICENSE
@@ -234,13 +245,17 @@ ArticleDesk/
 | Structured data                                 | Pydantic                                                |
 | Markdown parsing                                | markdown-it-py                                          |
 | Markdown formatting                             | mdformat + GFM                                          |
-| Graph persistence                               | LangGraph checkpointing (`langgraph-checkpoint-sqlite`) |
-| HTTP backend                                    | FastAPI                                                 |
-| Application database                            | PostgreSQL + SQLAlchemy 2.0 + Alembic                   |
+| Graph persistence                               | LangGraph checkpointing (`PostgresSaver` in web/prod, SQLite in CLI) |
+| Background orchestration                        | Inngest (`Hobby` in prod / Dev Server locally)          |
+| Image storage (web/prod)                        | Cloudinary Free (authenticated signed delivery)         |
+| HTTP backend                                    | FastAPI (`SERVICE_ROLE=api` / `executor` / `full`)      |
+| Application database                            | PostgreSQL (Neon Free in prod) + SQLAlchemy 2.0 + Alembic |
 | Authentication                                  | Google Identity Services                                |
 | Frontend                                        | React 19 + Vite + TypeScript + Tailwind CSS v4 + shadcn/ui |
 | Frontend Markdown                               | react-markdown + remark-gfm + rehype-sanitize           |
 | Frontend testing                                | Vitest + React Testing Library + Playwright             |
+| Containers & CI/CD                              | Docker, Docker Compose, GitHub Actions                  |
+| Hosting (cardless `$0`)                         | Render Static Site + Render Free Web Services           |
 | Package management                              | uv (Python) / npm (Frontend)                            |
 | Testing                                         | pytest                                                  |
 
@@ -654,7 +669,7 @@ The tests cover the main reliability boundaries, including:
 - Gallery and featured article querying with stable pagination and admin featuring rules
 - Anonymous expired run artifact cleanup (PostgreSQL Markdown/assets clearing and Cloudinary asset deletion)
 
-**516 tests pass** across Python/API test modules, plus **15 Vitest unit/integration tests** and **4 Playwright E2E tests** in `apps/web/` as of Phase 6.
+**536 tests pass** across Python/API test modules, plus **22 Vitest unit/integration tests** and **4 Playwright E2E tests** in `apps/web/` as of Phase 7.
 
 ## Frontend (`apps/web/`)
 
@@ -699,15 +714,23 @@ GitHub Actions runs on pull requests and pushes to `v3-development` and `main`:
 - **Frontend (`frontend`):** Node 22 (`npm ci`), `tsc -b`, `oxlint`, Vitest, production Vite build, and Playwright Chromium E2E suite.
 - **Containers (`docker`):** Builds `Dockerfile.api` and `Dockerfile.executor` and verifies isolated `SERVICE_ROLE=api` vs `SERVICE_ROLE=executor` route boundaries.
 
-### Cardless `$0/month` Deployment Topology (`render.yaml`)
+### Cardless `$0/month` Deployment Topology ([`render.yaml`](render.yaml))
 
-- **Frontend:** Render Static Site (`apps/web`, `/* -> /index.html` SPA rewrite).
-- **API:** Render Free Web Service (`Dockerfile.api`, `SERVICE_ROLE=api`, `TRUST_PROXY_HEADERS=true`).
-- **Executor:** Render Free Web Service (`Dockerfile.executor`, `SERVICE_ROLE=executor`, Inngest `/api/inngest` protected by `INNGEST_SIGNING_KEY`, bounded by `EXECUTOR_RUN_TIMEOUT_SECONDS`).
+- **Live Frontend (`https://articledesk-web.onrender.com`):** Render Static Site (`apps/web`, `VITE_API_BASE_URL=/api`), with `/api/* -> https://articledesk-api.onrender.com/*` rewrite for first-party cookies/CSRF and `/* -> /index.html` SPA rewrite.
+- **API (`https://articledesk-api.onrender.com`):** Render Free Web Service (`Dockerfile.api`, `SERVICE_ROLE=api`, `TRUST_PROXY_HEADERS=true`, `Cache-Control: private, no-store` on cookie responses).
+- **Executor (`https://articledesk-executor.onrender.com`):** Render Free Web Service (`Dockerfile.executor`, `SERVICE_ROLE=executor`, Inngest `/api/inngest` protected by `INNGEST_SIGNING_KEY`, bounded by `EXECUTOR_RUN_TIMEOUT_SECONDS=4800`).
 - **Database & Checkpoints:** Neon Free PostgreSQL (application tables via Alembic + LangGraph `PostgresSaver` checkpoint tables).
 - **Orchestration & Cron:** Inngest Hobby (`ArticleDesk-start-run`, `ArticleDesk-resume-run`, `ArticleDesk-cleanup-expired-runs`).
 - **Images:** Cloudinary Free authenticated storage served through `/articles/{id}/assets/{filename}` signed redirects.
 - **Excluded dependencies:** No Railway, no Redis, no RQ, no Cloudflare R2, no Render Background Worker, and no paid Cron jobs.
+
+### Production User Flow
+
+1. Visit `/` without signing in to browse Featured and Latest public articles or submit a topic from the single composer (or curated topic chips).
+2. `POST /api/runs` persists a queued run in Neon and emits `ArticleDesk/run.start` to Inngest, navigating immediately to `/runs/:runId`.
+3. If the topic is vague, `/runs/:runId` shows one focused clarification card (3 options or 1 custom input); if still vague, one Proceed/Cancel topic confirmation appears. Once finalized, all input controls disappear permanently.
+4. Live progress streams via SSE (`GET /api/runs/:id/events`) with periodic sync fallback until completion redirects to `/articles/:articleId`, where Markdown renders safely and images resolve via signed Cloudinary redirects.
+5. Completed articles remain private by default; visitors can sign in with Google to claim anonymous runs, publish/unpublish their own articles to `/gallery`, view `/my-generations`, and (when `is_admin=true` in PostgreSQL) toggle Featured status from the UI.
 
 ## Development principles
 
